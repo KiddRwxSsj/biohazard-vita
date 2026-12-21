@@ -1223,6 +1223,25 @@ static BOOL FfmpegCanDecode(const char* path)
     return ok;
 }
 
+// From the container header only: avformat_find_stream_info costs ~36 s here.
+int plat_video_probe_duration_ms(const char* path)
+{
+    if (path == NULL) return 0;
+    char url[300];
+    snprintf(url, sizeof(url), "file:%s", path);
+    AVFormatContext* fmt = NULL;
+    if (avformat_open_input(&fmt, url, NULL, NULL) < 0) return 0;
+    double sec = 0.0;
+    for (unsigned i = 0; i < fmt->nb_streams; ++i) {
+        const AVStream* st = fmt->streams[i];
+        if (st->codecpar->codec_type != AVMEDIA_TYPE_VIDEO || st->duration <= 0) continue;
+        sec = (double)st->duration * av_q2d(st->time_base);
+        break;
+    }
+    avformat_close_input(&fmt);
+    return (int)(sec * 1000.0 + 0.5);
+}
+
 BOOL plat_video_can_play(const char* path)
 {
     if (path == NULL) return FALSE;

@@ -40,6 +40,31 @@ static BOOL s_glReady = FALSE;
 // yet" in IsGraphicsSystemReadyForOperation, so it needs to point somewhere.
 static int s_display;
 
+// OPTIONS > GAME > APPLY AND RESTART: leave the loop the normal way, then load
+// the app again.
+static BOOL s_restartRequested = FALSE;
+
+void plat_request_restart(void)
+{
+    s_restartRequested = TRUE;
+    g_bQuitFlag = TRUE;
+}
+
+void plat_request_quit(void)
+{
+    g_bQuitFlag = TRUE;
+}
+
+// One panel, one mode. The picture settings are the overlay's.
+void plat_display_request_apply(void) {}
+
+BOOL plat_display_desktop_size(int* width, int* height)
+{
+    if (width)  *width = VITA_SCREEN_W;
+    if (height) *height = VITA_SCREEN_H;
+    return TRUE;
+}
+
 BOOL vita_gl_ready(void)
 {
     return s_glReady;
@@ -180,6 +205,7 @@ int main(int argc, char** argv)
     CleanupVideoConfigAndSaveAllSettings();
 
     MarniDX_DestroyGlobal();
+    if (s_restartRequested) sceAppMgrLoadExec("app0:eboot.bin", NULL, NULL);
     sceKernelExitProcess(0);
     return 0;
 }

@@ -36,3 +36,21 @@ void ConfigFile_Save(void);
 // exactly as the player wrote it by ConfigFile_Save.
 BOOL ConfigFile_ReadString(const char* section, const char* key, char* out, size_t outSize);
 int  ConfigFile_ReadInt(const char* section, const char* key, int fallback);
+
+// Write the settings the title-screen options menu edits as well: the [Game]
+// keys, [Input] PadDef (the gamepad layout) and the two that only take effect
+// on the next start - [Game] Mode and [Assets] Version - which are passed in
+// rather than read from the running game, because the game is still running
+// the mode and region it started with. Everything ConfigFile_Save() writes is
+// included.
+void ConfigFile_SaveGameSettings(int gameMode, int regionJpn);
+
+// The [Textures] HdTextures value ConfigFile_SaveGameSettings() writes. Like
+// Mode and Region it only takes effect on the next start, so the running
+// setting (HdTextures_ReplaceEnabled) is not touched. Until this is called the
+// running value is written.
+void ConfigFile_SetHdTextures(int enabled);
+
+// "OG" / "DC" / "SATURN" - the [Game] Mode spelling, which is also the asset
+// overlay's folder name.
+const char* ConfigFile_GameModeName(int mode);

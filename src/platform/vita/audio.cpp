@@ -156,7 +156,7 @@ void Mix(int16_t* dst, int frames)
                     i = (size_t)bank.pos;
                     if (i >= end) { bank.pos = (double)begin; i = begin; }
                 }
-                else { bank.playing = false; bank.status = 0; break; }
+                else { bank.playing = false; bank.status = 0; bank.pos = 0.0; break; }
             }
 
             // Linear between neighbouring frames for every bank: the output is
@@ -200,16 +200,18 @@ int AudioThread(SceSize, void*)
     return sceKernelExitDeleteThread(0);
 }
 
+// Stop keeps the play position, like IDirectSoundBuffer::Stop: PauseSounds /
+// ResumePausedSounds count on a stopped bank carrying on where it was.
 void StopBank(Bank& bank)
 {
     bank.playing = false;
     bank.status = 0;
-    bank.pos = 0.0;
 }
 
 void FreeBank(Bank& bank)
 {
     StopBank(bank);
+    bank.pos = 0.0;
     free(bank.wavData);
     bank.wavData = NULL;
     bank.pcm = NULL;
@@ -277,7 +279,7 @@ void DirectSound::PlaySound(int bank, unsigned int slot)
     Lock();
     Bank& b = s_banks[bank];
     if (b.active && b.pcm != NULL) {
-        b.pos = 0.0;
+        if (b.playing) b.pos = 0.0;   // 0x0041ee60
         b.slot = (int)slot;
         b.loop = (slot != 0);
         b.playing = true;

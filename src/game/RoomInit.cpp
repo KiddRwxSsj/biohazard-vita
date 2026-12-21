@@ -7,6 +7,7 @@
 #include "dc/ItemDescriptions.h"
 #include "dc/EntityModels.h"    // the arrange wardrobe's two outfit flags
 #include "../system/AssetPath.h"
+#include "../system/HdTextures.h"   // HdDeferScope (port-only)
 #include <cstdio>
 
 // Forward declarations for helpers defined in other files
@@ -23,12 +24,17 @@ extern void Flg_on(int baseAddr, unsigned int bitIndex);
 extern void room_events_check(void);
 extern void load_room_bg(void);
 extern void load_room_bg_masks(void);
+extern void room_hd_prefetch(void);   // RoomBackgroundWebp.cpp
+extern void room_hd_prefetch_early(void);   // RoomBackgroundWebp.cpp
+extern void room_hd_note_room(const char* rdtPath);   // RoomBackgroundWebp.cpp (port)
 extern void check_camera_switch(int param);
 extern void display_room_camera_bg(void);
 extern void Room_SetupCollisionCallbacks(void);
 extern void Room_LoadEnemySoundBanks(void);
 
 #include "dc/ArrangeStages.h"   // room_file_stage()
+#include "saturn/SaturnBattle.h"
+#include "saturn/SaturnTick.h"     // the Tick's animator slots, freed per room
 
 // Entity model loading functions from EntityModelLoader.cpp
 extern void LoadEntityEMD(Entity* em, unsigned char entity_id);
@@ -224,6 +230,11 @@ unsigned int set_item_description_message(unsigned short descIndex, unsigned sho
 // ============================================================================
 void display_game_loading_message(void)
 {
+    // Saturn Battle Game loading message
+    if (g_bSaturnMode && g_saturnBattleActive) {
+        set_message_display(0x7f, 0);
+        Task_exit();
+    }
     if ( (g_main_state_flags2 & MSF2_ATTRACT_DEMO) != 0 ) {
         set_message_display(0x5d, 0);
         Task_exit();
@@ -253,6 +264,12 @@ void init_room(void)
     // next field. (Globals.h, get_stage_id)
     g_StageDataPtr = (void*)g_StageVoiceOffsetTable[get_stage_id()];
     g_RoomBgmStatePtr = &g_roomBgmState[get_stage_id() * 32];
+    
+    // Port-added: the Saturn Battle Game's arenas have their own BGM states
+    // (GAME5 0x0609ACDC), not the save's stage 1 row that the fold above picks.
+    if (unsigned char* battle = saturn_battle_bgm_states()) {
+        g_RoomBgmStatePtr = battle;
+    }
 
     set_player_animations_functions();
 
@@ -356,6 +373,9 @@ static bool RestoreQuickLoadCamera(void)
 
 void room_set(void)
 {
+    // Port-only: the room's HD pictures decode behind the load (door
+    // animation, load message) instead of stalling it (HdTextures.h).
+    HdDeferScope hdDefer;
     Entity* pPrevEntity;
     unsigned int i;
 
@@ -509,7 +529,7 @@ void room_set(void)
             // arrange one. The wardrobe writes characterModelId = 8 for every
             // one of the three choices, so this store is the only thing that
             // tells them apart.
-            if ((g_main_state_flags2 & MSF2_DC_ADVANCED) != 0 &&
+            if (((g_main_state_flags2 & MSF2_DC_ADVANCED) != 0 || saturn_battle_dc_outfit()) &&
                 Flg_ck((int)g_ScenarioFlags, DC_SCENARIO_FLAG_OUTFIT_A) == 0 &&
                 Flg_ck((int)g_ScenarioFlags, DC_SCENARIO_FLAG_OUTFIT_B) == 0) {
                 g_main_state_flags2 &= ~MSF2_COSTUME_VARIANT;
@@ -545,6 +565,21 @@ void room_set(void)
     port_room_trace("room_set: player set");
     LoadRoomRdt();
     port_room_trace("room_set: rdt loaded");
+
+    // A failed RDT load leaves g_RdtPointer addressing the PREVIOUS room (or an
+    // empty buffer on the first room of a run), and everything below walks it
+    // unconditionally - camera pointers, vab_sound_file, the omodel and item
+    // tables, player_anim_header. LoadRoomRdt's own guard stops IT from
+    // relocating a stale buffer; it cannot stop this function from reading one.
+    // The original never meets a missing room file, so this is a port guard
+    // only, and it is the difference between a clean message and an access
+    // violation (it is how the first Battle Game play-test died, on a
+    // ROOM8100 that does not exist in any tree).
+    if (Room_RdtLoadFailed()) {
+        dbg_printf("[room] room_set abandoned: no RDT for room %02x of stage %d\n",
+                   (unsigned)g_roomId, (unsigned)g_stageId);
+        return;
+    }
 
     // 0x004779d6: object_delete_00442170(3)
     object_delete_00442170(3);
@@ -625,6 +660,10 @@ void room_set(void)
 
     port_room_trace("room_set: after of model");
 
+    // Port-only: hand this room's model textures and effect pages to the HD
+    // decode workers before the init script uploads them (RoomBackgroundWebp.h).
+    room_hd_prefetch_early();
+
     // 0x00477c0f: run_command_functions(g_RoomInitScd)
     run_command_functions((unsigned short*)g_RoomInitScd);
 
@@ -653,6 +692,10 @@ void room_set(void)
     g_playerEntity.jointMoveData2 = (unsigned int)g_RdtPointer->player_anim_header;
     g_playerEntity.jointMoveData3 = (unsigned int)g_RdtPointer->player_anim_base;
 
+    // Sega Saturn: the room init frees the Tick animator's slots (GAME2
+    // 0x0603D36C -> 0x060705A8).
+    if (g_bSaturnMode) saturn_tick_room_reset();
+
     // 0x00477ca0: Reset enemy model cache and set up entity loop
     g_LastEnemyModelId = 0xff;
 
@@ -668,9 +711,18 @@ void room_set(void)
                     ENTITY->animBase = pPrevEntity->animBase;
                     ENTITY->modelLoadBuffer = pPrevEntity->modelLoadBuffer - 0xc;
                 } else {
+                    // Saturn Battle Game: arena 12's first zombie loads Zombie
+                    // Wesker's model and keeps its own type (GAME5 0x0603C9E8 /
+                    // 0x0603CA98). The last-model id stays the swapped one.
+                    const unsigned char originalId = ENTITY->id;
+                    const int wesker = g_bSaturnMode && g_saturnBattleActive &&
+                                       saturn_battle_model_override(ENTITY, (int)i);
+
                     // 0x00477bdc: Load new enemy model
                     g_LastEnemyModelId = ENTITY->id;
                     LoadEntityEMD(ENTITY, ENTITY->id + 4);
+
+                    if (wesker) ENTITY->id = originalId;
                 }
                 Entity_SetJoints(ENTITY, 0x7c);
                 InitAnimStructure((void*)ENTITY->modelLoadBuffer);
@@ -715,6 +767,10 @@ void room_set(void)
     load_room_bg_masks();
     port_room_trace("room_set: masks loaded");
 
+    // Port-only: start decoding this room's HD replacements in the background
+    // (RoomBackgroundWebp.h), so the camera cuts do not have to.
+    room_hd_prefetch();
+
     object_delete_00442170(0xc);
 
     // 0x00477ef6: Camera setup
@@ -753,8 +809,18 @@ extern void empty_40ae40(int);
 // (0x00477d90) - Load RDT file for current room
 // Loads the Room Definition Table for the current stage/room, resolves internal
 // relative pointers to absolute addresses, and sets up SCD script pointers.
+// Port-only: did the last LoadRoomRdt() find its file? The original returns void
+// and never fails, so there is no return value to read; room_set() needs one.
+static int s_rdtLoadFailed = 0;
+
+int Room_RdtLoadFailed(void)
+{
+    return s_rdtLoadFailed;
+}
+
 void LoadRoomRdt(void)
 {
+    s_rdtLoadFailed = 0;
     static const char hexDigits[] = "0123456789abcdef";
 
     // 0x00477d97: Set g_RdtPointer to the current load buffer
@@ -782,6 +848,15 @@ void LoadRoomRdt(void)
     if (g_bDcMode && !dc_room_has_char_variant(fileStage, g_roomId)) {
         variant = 0;
     }
+    // Sega Saturn, Battle Game: the arena RDTs ship one file per room, not one
+    // per character, so the variant digit is always 0 there. The Saturn's
+    // LoadRoomRdt (GAME1 0x0603DD30) draws it from the character bit only when
+    // battle-mode bit 31 is clear, and saturn_battle_begin_run() clears the bit
+    // as well - this is the second of the two, and it is the one that decides
+    // the filename.
+    if (g_bSaturnMode && g_saturnBattleActive) {
+        variant = 0;
+    }
 
     sprintf(FILE_PATH, GAME_DATA_ROOT "stage%c\\room%c%c%c%c.rdt",
             hexDigits[fileStage + 1],
@@ -801,8 +876,12 @@ void LoadRoomRdt(void)
     if (LoadFile(FILE_PATH, g_RdtPointer, 1) == (size_t)-1) {
         dbg_printf("[room] %s could not be loaded - keeping the previous room's"
                    " RDT rather than relocating through it\n", FILE_PATH);
+        s_rdtLoadFailed = 1;
         return;
     }
+    // Port-only: the room file names the masks stored inside it for the HD
+    // texture layer (RoomBackgroundWebp.h).
+    room_hd_note_room(FILE_PATH);
 
     // 0x00477e2a-0x00477e46: Resolve camera pointers
     // Each camera has 2 relative pointer fields (mask_pointer, tim_mask_pointer)

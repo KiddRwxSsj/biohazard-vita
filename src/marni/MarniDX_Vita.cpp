@@ -52,6 +52,7 @@ struct MarniDX::Impl {
     struct TexSlot {
         GLuint tex = 0;
         int w = 0, h = 0;
+        unsigned int serial = 0;    // bumped on every release
         bool smooth = false;    // always bilinear: an HD pack picture bigger than its box
     } slots[MARNI_MAX_TEXTURES];
 
@@ -61,6 +62,7 @@ struct MarniDX::Impl {
         slots[h].tex = 0;
         slots[h].w = slots[h].h = 0;
         slots[h].smooth = false;
+        slots[h].serial++;
     }
 
     void ReleaseAll() {
@@ -235,6 +237,10 @@ static void ApplyBlend(MarniBlend blend)
     case MARNI_BLEND_ADD:
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE);
+        break;
+    case MARNI_BLEND_ADD_ALPHA:
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         break;
     case MARNI_BLEND_DISABLE:
         glDisable(GL_BLEND);
@@ -531,6 +537,9 @@ int MarniDX::ChangeDisplayMode(DWORD, DWORD, BOOL)
     return (m_pImpl != nullptr && m_pImpl->ready) ? 1 : 0;
 }
 
+// [Vita] Aspect already decides the box.
+void MarniDX::SetAspectLock(BOOL) {}
+
 int MarniDX::HandleWindowMessage(HWND, UINT, WPARAM, LPARAM)
 {
     return 1;
@@ -726,6 +735,29 @@ BOOL MarniDX::UpdateTexturePixels(MarniHandle tex, const void* pixelData,
                     GL_RGBA, GL_UNSIGNED_BYTE, pixelData);
     glBindTexture(GL_TEXTURE_2D, 0);
     return TRUE;
+}
+
+BOOL MarniDX::ReplaceTexture(MarniHandle tex, int width, int height, const void* rgba32)
+{
+    Impl* p = m_pImpl;
+    if (p == nullptr || tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES) return FALSE;
+    if (p->slots[tex].tex == 0 || rgba32 == nullptr || width <= 0 || height <= 0) return FALSE;
+
+    glBindTexture(GL_TEXTURE_2D, p->slots[tex].tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, rgba32);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    p->slots[tex].w = width;
+    p->slots[tex].h = height;
+    p->slots[tex].smooth = true;
+    return TRUE;
+}
+
+unsigned int MarniDX::TextureSerial(MarniHandle tex) const
+{
+    const Impl* p = m_pImpl;
+    if (p == nullptr || tex == MARNI_NULL_HANDLE || tex >= MARNI_MAX_TEXTURES) return 0;
+    return p->slots[tex].serial;
 }
 
 void MarniDX::GetTextureSize(MarniHandle tex, int* outWidth, int* outHeight) const

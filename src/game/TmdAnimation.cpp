@@ -5,7 +5,10 @@
 #include "../marni/PSXTexture.h"
 #include "FileLoader.h"
 #include "../DebugPrint.h"
+#include "../system/HdTextures.h"
+#include "WeaponTexture.h"
 #include <cstdio>
+#include <cstring>
 
 // ============================================================================
 // TMD texture header struct (output of FUN_00482d40 / ParseTmdTextureHeader)
@@ -135,6 +138,16 @@ void SetupTextureBank(DWORD** param_1, int param_2)
     // the room-exit cleanup then freed the same pixel data twice
     // (RtlValidateHeap: invalid address on leaving ROOM40F0).
     dst->CopyFrom(src);
+    // Port-only: the copy holds the same file as its source (HD model skins).
+    {
+        const void* tag = NULL;
+        const char* key = HdTextures_OwnerKey(src, &tag);
+        if (key != NULL && ((CMarniBits*)src)->m_pPixelData != tag) key = NULL;
+        if (key != NULL && HdTextures_OwnerPerPalette(src))
+            HdTextures_SetOwnerKeyPerPalette(dst, ((CMarniBits*)dst)->m_pPixelData, key);
+        else
+            HdTextures_SetOwnerKey(dst, ((CMarniBits*)dst)->m_pPixelData, key);
+    }
 
     DWORD* dstFlag = (DWORD*)(dstTex + 0x348);
     DWORD* srcFlag = (DWORD*)(srcTex + 0x348);
@@ -382,7 +395,12 @@ slotFound:
 
     // FUN_004450e0: parse the TMD into the slot's embedded viewport elements
     // (ECX = objSlot in the original; args: hdr, 0, 1, bankID, texRef)
+    // Port extension: a bank texture taller than one page (Saturn model TIM)
+    // gives its height to the V computation; every original TIM is 256 lines.
+    DWORD texHeight = *(DWORD*)(&g_psxTextureArray[bankID * 0x1b60] + 0x30);
+    PSXObject_SetTexHeight(texHeight > 256 ? (int)texHeight : 0);
     PSXObject_Store((CMarniDirect3DTMD*)objSlot, (int*)hdrPtr, 0, bankID, (int)texRef);
+    PSXObject_SetTexHeight(0);
 
     // Restore header
     hdrPtr[0] = saved0;
@@ -688,6 +706,14 @@ void ComplexTmdObjectSetup(int* param_1)
                 unsigned int texHeight = *(unsigned int*)(texBank + matOffset + 0x30);
                 if (texWidth > 0) vertBuf[9] = (float)uVal / (float)texWidth;
                 if (texHeight > 0) vertBuf[10] = (float)vVal / (float)texHeight;
+                // Port extension (Saturn-converted models, PSXObject_SetTexHeight):
+                // a TIM taller than one page. The packet's pad halfword after
+                // (u2, v2) carries the 256-line page; without it every tile of
+                // Plant 42's roots (8 pages) sampled page 0. No original TIM is
+                // taller than 256 lines, so the stock path is unchanged.
+                if (texHeight > 256) {
+                    vertBuf[10] = ((float)vVal + (float)(uvData[2] >> 16) * 256.0f) / (float)texHeight;
+                }
 
                 // Set vertex (this = the entry, matching the original)
                 setVertex(ptrArray, vertexCount, vertBuf);
@@ -928,6 +954,30 @@ void ParseTmdTextureHeader(void* data, TmdTextureHeader* header)
 }
 
 // ============================================================================
+// Port-only: the source of the TIM ProcessTmdAsync is about to upload.
+// ExecAsync returns only once the callback has run, so the loader sets this
+// right before the call and clears it right after; the TIM pointer is kept as
+// well, so a key can only ever name the TIM it was set for. `perPalette`: a
+// model inside a room file, named per palette row (HdTextures.h).
+// ============================================================================
+static const BYTE* s_tmdAsyncHdTim = NULL;
+static char        s_tmdAsyncHdKey[128] = "";
+static bool        s_tmdAsyncHdPerPalette = false;
+
+void TmdAsync_SetHdSource(const void* tim, const char* key, bool perPalette)
+{
+    s_tmdAsyncHdPerPalette = perPalette;
+    if (tim == NULL || key == NULL || key[0] == '\0') {
+        s_tmdAsyncHdTim = NULL;
+        s_tmdAsyncHdKey[0] = '\0';
+        return;
+    }
+    s_tmdAsyncHdTim = (const BYTE*)tim;
+    strncpy(s_tmdAsyncHdKey, key, sizeof(s_tmdAsyncHdKey) - 1);
+    s_tmdAsyncHdKey[sizeof(s_tmdAsyncHdKey) - 1] = '\0';
+}
+
+// ============================================================================
 // FUN_00483770 (0x00483770) - TMD processing callback
 // Processes TMD texture data asynchronously. Called via ExecAsync.
 // Handles texture page allocation, CLUT setup, and PSXTexture loading.
@@ -941,6 +991,7 @@ void TmdProcessingCallback(void)
 
     void* psvTex;
     if (g_TextureBankID == 0x16) {
+        WeaponTexture_PlayerTextureReloaded();   // port: the gun slot was built for the old texture
         g_objectCountArray[22] = 1;
         psvTex = &g_psxTextureArray[0x16 * 0x1b60];
     } else {
@@ -964,6 +1015,16 @@ void TmdProcessingCallback(void)
 
     VideoDriver_ClearState348(psvTex, g_pMarniDirect3D);
     ((PSXTexture*)psvTex)->Store((int*)tmdData, 1);
+
+    // Port-only: name the bank after the file its TIM came from, so the
+    // renderer can find an HD skin for it by path (MarniSystem.cpp,
+    // HdModelKeyFor). A TIM nobody named forgets whatever the bank held.
+    if (s_tmdAsyncHdTim == tmdData && s_tmdAsyncHdPerPalette)
+        HdTextures_SetOwnerKeyPerPalette(psvTex, ((CMarniBits*)psvTex)->m_pPixelData,
+                                         s_tmdAsyncHdKey);
+    else
+        HdTextures_SetOwnerKey(psvTex, ((CMarniBits*)psvTex)->m_pPixelData,
+                               (s_tmdAsyncHdTim == tmdData) ? s_tmdAsyncHdKey : NULL);
 
     *puVar7 = savedVar7;
     *puVar1 = savedVar1;

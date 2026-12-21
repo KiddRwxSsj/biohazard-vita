@@ -7,6 +7,9 @@
 #include "../system/AssetPath.h"
 #include "../DebugPrint.h"
 #include "dc/ArrangeStages.h"   // room_file_stage()
+#include "saturn/SaturnBattle.h"
+#include "RoomBackgroundWebp.h"
+#include "../system/HdTextures.h"     // HdSourceScope (port-only)
 
 // Port: HD texture pack names, defined with load_room_bg below.
 static void PortBgName(int camera, char* out);
@@ -731,11 +734,49 @@ void load_room_masks(int param_1) // 0x00475a90
     // the page upload (LoadEffectTextureSheet) and the UV normalisation take
     // the height from the TIM header, so a short page samples correctly; do
     // not reintroduce a 256x256 assumption anywhere on this path.
-    if (*spriteGroupPtr != 0 && room_file_stage() >= STAGE_ARRANGE_FIRST) {
+    //
+    // SATURN MODE takes the same path for every room, and not because the
+    // arrange rooms are a special case: the Saturn disc has no objspr/ at all.
+    // Its masks are in the room file - the background is ROOMxyy.BSS and the
+    // mask is the block at the camera's tim_mask_pointer inside ROOMxyy.RDT -
+    // which is why the Saturn's STAGE5 has no OSP*.PAK while the PC's
+    // objspr/ does. Where a base room's pak and its own embedded mask disagree,
+    // they disagree in colour, and the embedded one is the Saturn's: the
+    // Laboratory Tyrant room (stage 4 room 0x13) camera 0 is 1,841 bytes
+    // different, and the room's copy draws the tank vats in grey where the pak
+    // draws them pale green - the "the vats are broken on the Saturn" note in
+    // SATURN_VERSION_ANALYSIS.md 4h. So the pak stays the OG/DC path (it is the
+    // shipped, tested one) and Saturn mode reads the room's own mask.
+    const bool maskIsInRdt =
+        (*spriteGroupPtr != 0) &&
+        (room_file_stage() >= STAGE_ARRANGE_FIRST ||
+         (g_bSaturnMode && cameras[param_1].tim_mask_pointer != 0));
+    if (maskIsInRdt) {
         void* timMask = (void*)cameras[param_1].tim_mask_pointer;
         if (timMask != NULL) {
-            TexturePage_SetupFull(timMask, g_TextureBankID, g_TextureCurrentPage,
-                                  ROOM_MASK_TEXTURE_SLOT);
+            // Port-only: named after the room file and camera
+            // (HD/DC/Stage8/ROOM8000_MASK3.webp, RoomBackgroundWebp.h).
+            char hdKey[160];
+            room_hd_rdt_mask_key(param_1, hdKey, sizeof(hdKey));
+            // Saturn mode and the DC's arrange rooms: with no picture of its
+            // own, a mask that is the PC Objspr page's top-left part takes
+            // that part of the page's HD picture (room_hd_pc_mask_page).
+            int pageW = 0, pageH = 0;
+            const char* pcPage = NULL;
+            if ((g_bSaturnMode || g_bDcMode) && !HdTextures_PrefetchNamed(hdKey)) {
+                pcPage = room_hd_pc_mask_page(param_1, timMask, &pageW, &pageH);
+            }
+            if (pcPage != NULL) {
+                int maskW = 0, maskH = 0;
+                room_hd_tim_size(timMask, &maskW, &maskH);
+                HdRegionScope hdSource(pcPage, 0, 0, maskW, maskH, pageW, pageH);
+                TexturePage_SetupFull(timMask, g_TextureBankID, g_TextureCurrentPage,
+                                      ROOM_MASK_TEXTURE_SLOT);
+            } else {
+                HdSourceScope hdSource(hdKey, 0, 0);
+                TexturePage_SetupFull(timMask, g_TextureBankID, g_TextureCurrentPage,
+                                      ROOM_MASK_TEXTURE_SLOT);
+            }
         } else {
             TexturePage_DeleteSet(ROOM_MASK_TEXTURE_SLOT);
         }
@@ -756,15 +797,22 @@ void load_room_masks(int param_1) // 0x00475a90
         g_maskPathTemplate[GAME_DATA_PATH_IDX(0x13)] = (char)(g_roomId % 10 + 0x30);
 
         void* pakData;
+        // Port-only: the page may be replaced by its file's HD/<TREE>/Objspr
+        // picture (RoomBackgroundWebp.h).
+        char hdKey[128];
+        const char* hdName;
         // ROOM3110.RDT (scrapped dev heliport, Stage 3 + ROOM_SCRAPPED_HELIPORT) is
         // a stub with empty camera mask blocks, so its mask pak is loaded directly
         // instead of coming from the preloaded g_bgMaskDataBuffer.
         if ((g_stageId == STAGE_COURTYARD) && (g_roomId == ROOM_SCRAPPED_HELIPORT)) {
             LoadFile(g_maskPathTemplate, &g_bgPakLoadBuffer, 0x20);
             pakData = &g_bgPakLoadBuffer;
+            hdName = room_hd_key_for(g_maskPathTemplate, hdKey, sizeof(hdKey));
         } else {
             pakData = &g_bgMaskDataBuffer[g_bgMaskOffsets[param_1]];
+            hdName = room_hd_mask_key(param_1);
         }
+        HdSourceScope hdSource(hdName, 0, 0);
         unpack_pakfile_(pakData, g_TimImageBuffer__bitmap);
         // The original passes texture-set parameter 0 here. Its legacy page
         // handle is stored in texture set 4 internally (SetupFull adds the 4),
@@ -822,17 +870,38 @@ static void PortMaskName(char* out)
 // ============================================================================
 void load_room_bg(void) // 0x00462b00
 {
+    // Port-only: a camera's background may be "rcSRRC.webp" instead of the
+    // .pak (RoomBackgroundWebp.h). Each read below asks for the stand-in first
+    // and, when there is none, runs the original code unchanged.
+    room_bg_webp_reset();
+
     if (g_bgCacheMode == 0) {
         int cameraIdx = 0;
         if (g_RdtPointer->cameras_count != 0) {
             do {
                 // The stage the FILES come from: g_stageId, or its arrange
                 // twin when ADVANCED has one for this room (dc/ArrangeStages).
-                const unsigned char fileStage = room_file_stage();
+                unsigned char fileStage = room_file_stage();
+
+                // Sega Saturn, Battle Game: an arena's own room file is
+                // SATURN/Stage8/ROOM80xy.RDT, but its BACKGROUND belongs to the
+                // campaign room its cameras were copied from - the Saturn swaps
+                // the arena for that room in LoadRoomBss (GAME1 0x0603E7FC) and
+                // SetupRoomLighting (0x0603E32C) under battle-mode bit 31, which
+                // is what g_saturnBattleActive stands for. The room's own mask
+                // still comes from its RDT (load_room_masks takes the Saturn
+                // path for every room), so only the three path digits below
+                // change. The PC has no Stage8 backgrounds, so without this the
+                // arena would load nothing.
+                unsigned char bgRoomId = g_roomId;
+                if (!saturn_battle_asset_room(&fileStage, &bgRoomId)) {
+                    fileStage = room_file_stage();
+                }
+
                 DAT_004c2090 = g_hexCharTable[cameraIdx];
                 g_bgPathTemplate[GAME_DATA_PATH_IDX(0x0f)] = g_hexCharTable[fileStage + 1];
-                g_bgPathTemplate[GAME_DATA_PATH_IDX(0x10)] = g_hexCharTable[g_roomId >> 4];
-                g_bgPathTemplate[GAME_DATA_PATH_IDX(0x11)] = g_hexCharTable[g_roomId & 0xf];
+                g_bgPathTemplate[GAME_DATA_PATH_IDX(0x10)] = g_hexCharTable[bgRoomId >> 4];
+                g_bgPathTemplate[GAME_DATA_PATH_IDX(0x11)] = g_hexCharTable[bgRoomId & 0xf];
                 // The revisit fold, which applies INSIDE the arrange block too:
                 // STAGED/STAGEE ship no backgrounds of their own and reuse
                 // STAGE8/STAGE9's, exactly as base stages 6/7 reuse stage 1/2's.
@@ -864,20 +933,26 @@ void load_room_bg(void) // 0x00462b00
                 g_bgPathTemplate[GAME_DATA_PATH_IDX(0x0b)] = g_bgPathTemplate[GAME_DATA_PATH_IDX(0x0f)];
 
                 SetSpriteBufferFlag();
-                LoadFile(g_bgPathTemplate, g_bgPakLoadBuffer, 2);
-                unpack_pakfile_(g_bgPakLoadBuffer, g_TimImageBuffer);
+                // Port-only: the upload below may be replaced by the file's
+                // HD/<TREE>/... picture (RoomBackgroundWebp.h).
+                room_hd_note_bg(g_bgPathTemplate, cameraIdx);
+                HdSourceScope hdSource(room_hd_bg_key(cameraIdx), room_hd_bg_width(), room_hd_bg_height());
+                if (!room_bg_webp_show_file(g_bgPathTemplate, cameraIdx)) {
+                    LoadFile(g_bgPathTemplate, g_bgPakLoadBuffer, 2);
+                    unpack_pakfile_(g_bgPakLoadBuffer, g_TimImageBuffer);
 
-                int width, height;
-                if ((g_main_state_flags2 & MSF2_SCREEN_BORDER) == 0) {
-                    width = 320;
-                    height = 240;
-                } else {
-                    width = 316;
-                    height = 236;
+                    int width, height;
+                    if ((g_main_state_flags2 & MSF2_SCREEN_BORDER) == 0) {
+                        width = 320;
+                        height = 240;
+                    } else {
+                        width = 316;
+                        height = 236;
+                    }
+
+                    display_image(cameraIdx, g_TimImageBuffer__bitmap, width, height);
                 }
-
                 PortBgName(cameraIdx, g_portBgName);
-                display_image(cameraIdx, g_TimImageBuffer__bitmap, width, height);
                 title_setup_texture_pages(cameraIdx, 1);
                 cameraIdx++;
             } while (cameraIdx < (int)(unsigned int)g_RdtPointer->cameras_count);
@@ -887,11 +962,21 @@ void load_room_bg(void) // 0x00462b00
         int camCounter = 0;
         if (g_RdtPointer->cameras_count != 0) {
             do {
-                const unsigned char fileStage = room_file_stage();
+                unsigned char fileStage = room_file_stage();
+
+                // Saturn Battle Game: the arena's background is the campaign
+                // room's, same redirect and same reason as the mode-0 branch
+                // above. No arena maps to campaign stage 5 or 6, so the revisit
+                // fold below cannot fire on a redirected path.
+                unsigned char bgRoomId = g_roomId;
+                if (!saturn_battle_asset_room(&fileStage, &bgRoomId)) {
+                    fileStage = room_file_stage();
+                }
+
                 g_bgPathTemplate[GAME_DATA_PATH_IDX(0x12)] = g_hexCharTable[camCounter];
                 g_bgPathTemplate[GAME_DATA_PATH_IDX(0x0f)] = g_hexCharTable[fileStage + 1];
-                g_bgPathTemplate[GAME_DATA_PATH_IDX(0x10)] = g_hexCharTable[g_roomId >> 4];
-                g_bgPathTemplate[GAME_DATA_PATH_IDX(0x11)] = g_hexCharTable[g_roomId & 0xf];
+                g_bgPathTemplate[GAME_DATA_PATH_IDX(0x10)] = g_hexCharTable[bgRoomId >> 4];
+                g_bgPathTemplate[GAME_DATA_PATH_IDX(0x11)] = g_hexCharTable[bgRoomId & 0xf];
                 // The revisit fold, which applies INSIDE the arrange block too:
                 // STAGED/STAGEE ship no backgrounds of their own and reuse
                 // STAGE8/STAGE9's, exactly as base stages 6/7 reuse stage 1/2's.
@@ -923,7 +1008,14 @@ void load_room_bg(void) // 0x00462b00
                 // the shift exactly. See the matching note there: the port shares
                 // one array for both, so the reader has to add the 1 back.
                 g_bgCameraOffsets[camCounter] = totalSize;
-                int fileSize = (int)LoadFile(g_bgPathTemplate, &g_bgCacheBuffer[totalSize], 2);
+                // A camera with a .webp stand-in takes no room in the cache:
+                // its file is kept by room_bg_webp_preload, under the camera's
+                // own index (camCounter is already one past it).
+                int fileSize = 0;
+                room_hd_note_bg(g_bgPathTemplate, camCounter - 1);   // port-only
+                if (!room_bg_webp_preload(g_bgPathTemplate, camCounter - 1)) {
+                    fileSize = (int)LoadFile(g_bgPathTemplate, &g_bgCacheBuffer[totalSize], 2);
+                }
                 totalSize += fileSize;
                 {
                     char hd[12];
@@ -951,6 +1043,11 @@ void load_room_bg_image(void) // 0x004629c0
         return;
     }
 
+    // Port-only: the camera's upload may be replaced by its file's
+    // HD/<TREE>/... picture (RoomBackgroundWebp.h). Named below, once known.
+    HdSourceScope hdSource(NULL, 0, 0);
+    char hdKey[128];
+
     void* pakData;
     if (g_stageId == STAGE_COURTYARD && g_roomId == ROOM_SCRAPPED_HELIPORT) {
         g_bgPathTemplate[GAME_DATA_PATH_IDX(0x10)] = g_hexCharTable[1];
@@ -958,9 +1055,20 @@ void load_room_bg_image(void) // 0x004629c0
         g_bgPathTemplate[GAME_DATA_PATH_IDX(0x12)] = g_hexCharTable[g_roomCameraId];
         g_bgPathTemplate[GAME_DATA_PATH_IDX(0x0f)] = g_hexCharTable[3];
         g_bgPathTemplate[GAME_DATA_PATH_IDX(0x0b)] = g_bgPathTemplate[GAME_DATA_PATH_IDX(0x0f)];
+        HdTextures_BeginSource(room_hd_key_for(g_bgPathTemplate, hdKey, sizeof(hdKey)),
+                               room_hd_bg_width(), room_hd_bg_height());
+        if (room_bg_webp_show_file(g_bgPathTemplate, 8)) {   // port-only
+            title_setup_texture_pages(8, 1);
+            return;
+        }
         LoadFile(g_bgPathTemplate, g_bgPakLoadBuffer, 2);
         pakData = g_bgPakLoadBuffer;
     } else {
+        HdTextures_BeginSource(room_hd_bg_key(g_roomCameraId), room_hd_bg_width(), room_hd_bg_height());
+        if (room_bg_webp_show_cached(g_roomCameraId, 8)) {   // port-only
+            title_setup_texture_pages(8, 1);
+            return;
+        }
         // 0x00462a5?: g_bgCacheBuffer + (&DAT_00aea090)[g_roomCameraId]. The
         // original reads this table from 0x00aea090 while load_room_bg WRITES it
         // from 0x00aea08c with a post-incremented index - two bases 4 bytes apart
@@ -999,6 +1107,8 @@ void load_room_bg_masks(void) // 0x004759d0
     int camCounter = 0;
     int camOffset = 0;
     int* offsetPtr = g_bgMaskOffsets;
+
+    room_hd_reset_masks();   // port-only: this room's mask files are noted below
 
     if (g_RdtPointer->cameras_count != 0) {
         do {
@@ -1039,6 +1149,8 @@ void load_room_bg_masks(void) // 0x004759d0
                     dbg_printf("[masks] %s missing - camera %d draws without its"
                                " occlusion layer\n", g_maskPathTemplate, camCounter);
                     fileSize = 0;
+                } else {
+                    room_hd_note_mask(g_maskPathTemplate, camCounter);   // port-only
                 }
             }
 

@@ -9,6 +9,8 @@
 
 void port_room_trace(const char* stage);
 
+#include <psp2/io/dirent.h>
+#include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/sysmem.h>
@@ -112,6 +114,31 @@ BOOL plat_mkdir(const char* path)
     char norm[1024];
     if (mkdir(plat_normalize_path(path, norm, sizeof(norm)), 0777) == 0) return TRUE;
     return (errno == EEXIST) ? TRUE : FALSE;
+}
+
+BOOL plat_dir_list(const char* path, PlatDirVisit visit, void* user)
+{
+    char norm[1024];
+    SceUID d = sceIoDopen(plat_normalize_path(path, norm, sizeof(norm)));
+    if (d < 0) return FALSE;
+    SceIoDirent e;
+    memset(&e, 0, sizeof(e));
+    while (sceIoDread(d, &e) > 0) {
+        if (strcmp(e.d_name, ".") != 0 && strcmp(e.d_name, "..") != 0) {
+            visit(e.d_name, SCE_S_ISDIR(e.d_stat.st_mode) ? TRUE : FALSE, user);
+        }
+        memset(&e, 0, sizeof(e));
+    }
+    sceIoDclose(d);
+    return TRUE;
+}
+
+unsigned int plat_file_mtime(const char* path)
+{
+    char norm[1024];
+    struct stat st;
+    if (stat(plat_normalize_path(path, norm, sizeof(norm)), &st) != 0) return 0;
+    return (unsigned int)st.st_mtime;
 }
 
 BOOL plat_file_write(const char* path, const void* data, size_t size)

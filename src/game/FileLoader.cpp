@@ -4,6 +4,7 @@
 #include "../Globals.h"
 #include "../platform/platform.h"
 #include "../system/AssetPath.h"
+#include "../system/HdTextures.h"   // HdTextures_NoteLoad (port-only)
 #include "FileLoader.h"
 #include <stdio.h>
 
@@ -46,6 +47,7 @@ size_t LoadFile(const char* path, void* buffer, unsigned char flags)
     {
         extern size_t vita_asset_load(const char* path, void* buffer);
         const size_t n = vita_asset_load(filePath, buffer);
+        if (n != (size_t)-1) HdTextures_NoteLoad(buffer, n, path);
 #ifdef RE1_AUTODOOR
         { char t[300]; snprintf(t, sizeof(t), "  load %s %d", filePath, (int)n); port_room_trace(t); }
 #endif
@@ -75,6 +77,9 @@ size_t LoadFile(const char* path, void* buffer, unsigned char flags)
             fclose(fp);
 
             if (bytesRead == fileSize) {
+                // Port-only: remember what is in `buffer`, so a texture built
+                // straight from it can be named after the file (HdTextures.h).
+                HdTextures_NoteLoad(buffer, fileSize, path);
                 return fileSize;
             }
 

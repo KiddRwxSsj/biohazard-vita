@@ -445,7 +445,7 @@ void Analyse(Mod& m, const std::string& region, std::unordered_set<std::string>&
 
 std::string s_region = "USA";
 std::string s_mode = "OG";
-bool s_hasUsa = false, s_hasJpn = false, s_hasDc = false;
+bool s_hasUsa = false, s_hasJpn = false, s_hasDc = false, s_hasSaturn = false;
 
 void AnalyseAll(void)
 {
@@ -606,7 +606,7 @@ const char* RowHelp(Row r)
 {
     switch (r) {
     case ROW_REGION:     return "Which install the game runs from: USA/ or JPN/ (Biohazard).";
-    case ROW_MODE:       return "Original PC game, or the Director's Cut (needs a DC/ folder).";
+    case ROW_MODE:       return "Original PC game, Director's Cut (DC/ folder) or Saturn (SATURN/ folder).";
     case ROW_ASPECT:     return "4:3, an exact 2x of the original (640x480), or full screen.";
     case ROW_FILTER:     return "Original sharp pixels, or smoothed.";
     case ROW_GAMMA:      return "Above 1.0 brightens the dark areas.";
@@ -631,7 +631,7 @@ void RowValue(Row r, char* out, size_t n)
     static const char* const kAspect[3] = { "4:3", "INTEGER 2X", "STRETCH" };
     switch (r) {
     case ROW_REGION:     snprintf(out, n, "%s", s_region == "JPN" ? "JPN (BIOHAZARD)" : "USA"); break;
-    case ROW_MODE:       snprintf(out, n, "%s", s_mode == "DC" ? "DIRECTOR'S CUT" : "ORIGINAL"); break;
+    case ROW_MODE:       snprintf(out, n, "%s", s_mode == "DC" ? "DIRECTOR'S CUT" : s_mode == "SATURN" ? "SATURN" : "ORIGINAL"); break;
     case ROW_ASPECT:     snprintf(out, n, "%s", kAspect[g_vitaVideo.aspect]); break;
     case ROW_FILTER:     snprintf(out, n, "%s", g_vitaVideo.linearFilter ? "LINEAR" : "NEAREST"); break;
     case ROW_GAMMA:      snprintf(out, n, "%.1f", g_vitaVideo.gamma); break;
@@ -658,7 +658,14 @@ void RowChange(Row r, int dir)
         }
         break;
     case ROW_MODE:
-        if (s_hasDc) s_mode = (s_mode == "DC") ? "OG" : "DC";
+    {
+        static const char* const kModes[3] = { "OG", "DC", "SATURN" };
+        int m = s_mode == "DC" ? 1 : s_mode == "SATURN" ? 2 : 0;
+        do {
+            m = (m + (dir < 0 ? 2 : 1)) % 3;
+        } while ((m == 1 && !s_hasDc) || (m == 2 && !s_hasSaturn));
+        s_mode = kModes[m];
+    }
         break;
     case ROW_ASPECT:  g_vitaVideo.aspect = (g_vitaVideo.aspect + dir + 3) % 3; break;
     case ROW_FILTER:  g_vitaVideo.linearFilter = !g_vitaVideo.linearFilter; break;
@@ -800,7 +807,7 @@ void Draw(int page, int cursor, int scroll, const char* toast)
             const bool sel = ((int)i == cursor);
             if (sel) Rect(16, y - 6, VITA_SCREEN_W - 32, rowH - 2, 0x60B0302A);
             bool locked = (rows[i] == ROW_REGION && !(s_hasUsa && s_hasJpn)) ||
-                          (rows[i] == ROW_MODE && !s_hasDc);
+                          (rows[i] == ROW_MODE && !s_hasDc && !s_hasSaturn);
             Text(40, y, RowLabel(rows[i]), sel ? kWhite : 0xFFC0C0C0);
             char v[48], line[64];
             RowValue(rows[i], v, sizeof(v));
@@ -810,8 +817,8 @@ void Draw(int page, int cursor, int scroll, const char* toast)
                 if (rows[i] == ROW_REGION && !(s_hasUsa && s_hasJpn)) {
                     snprintf(help, sizeof(help), "Only %s/ is installed. Add a %s/ folder beside it to switch.",
                              s_hasJpn ? "JPN" : "USA", s_hasJpn ? "USA" : "JPN");
-                } else if (rows[i] == ROW_MODE && !s_hasDc) {
-                    snprintf(help, sizeof(help), "No DC/ folder found. See the README for the Director's Cut mode.");
+                } else if (rows[i] == ROW_MODE && !s_hasDc && !s_hasSaturn) {
+                    snprintf(help, sizeof(help), "No DC/ or SATURN/ folder found. See the README for the other modes.");
                 } else if (rows[i] == ROW_MSAA) {
                     snprintf(help, sizeof(help), "%s Applies when the game starts.", RowHelp(rows[i]));
                 } else {
@@ -1356,10 +1363,12 @@ void vita_mod_manager_run(void)
     s_hasUsa = DirExists(s_dataDir + "/USA");
     s_hasJpn = DirExists(s_dataDir + "/JPN");
     s_hasDc  = DirExists(s_dataDir + "/DC");
+    s_hasSaturn = DirExists(s_dataDir + "/SATURN") || DirExists(s_dataDir + "/SATURN_JPN");
     s_region = GetAssetVersion() ? "JPN" : "USA";
     if (s_region == "JPN" && !s_hasJpn && s_hasUsa) s_region = "USA";
     if (s_region == "USA" && !s_hasUsa && s_hasJpn) s_region = "JPN";
-    s_mode = (strcasecmp(GetAssetModeName(), "DC") == 0) ? "DC" : "OG";
+    s_mode = strcasecmp(GetAssetModeName(), "DC") == 0 ? "DC"
+           : strcasecmp(GetAssetModeName(), "SATURN") == 0 ? "SATURN" : "OG";
 
     MakeFont();
     MakeBackdrop();
