@@ -212,6 +212,8 @@ if(VITA)
     endforeach()
     # Which HD texture pack picture stands for which game file (hdpack.cpp).
     list(APPEND RE1_VPK_FILES "vita/hd_map.txt" "hd_map.txt")
+    # The title menu's font, for USA/ trees the asset migrator never touched.
+    list(APPEND RE1_VPK_FILES "vita/titlefnt.bin" "titlefnt.bin")
 
     vita_create_vpk(residentevil.vpk ${VITA_TITLEID} eboot.bin
         VERSION ${VITA_VERSION}

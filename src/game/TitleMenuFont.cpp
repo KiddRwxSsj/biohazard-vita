@@ -70,6 +70,16 @@ int title_font_load(void)
         n = (got != (size_t)-1 && got >= 8 && got <= FONT_FILE_MAX) ? (int)got : 0;
     }
     SetAssetMode(savedOverlay);
+#if defined(__vita__)
+    // Trees copied straight from a PC install have no font: use the VPK's.
+    if (n == 0) {
+        FILE* fp = fopen("app0:titlefnt.bin", "rb");
+        if (fp != NULL) {
+            n = (int)fread(s_fontFile, 1, FONT_FILE_MAX, fp);
+            fclose(fp);
+        }
+    }
+#endif
 
     if (n == 0) {
         dbg_printf("[TITLE] titlefnt.bin not available - the title keeps its own rows "
