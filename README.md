@@ -11,8 +11,9 @@ ffmpeg and SceAvPlayer for the movies.
 > **No game files are included here or in the release.** You need your own copy of the PC
 > version (the GOG release works, it's the same build as the 1997 disc).
 >
-> The Japanese MediaKite release (Biohazard) can sit next to it as `JPN/`, and the Director's
-> Cut mode needs a `DC/` folder made with the asset migrator from the upstream project.
+> The Japanese MediaKite release (Biohazard) can sit next to it as `JPN/`. The Director's Cut and
+> Sega Saturn modes need a `DC/` or `SATURN/` folder, made on a PC from your own disc image with
+> the [asset migrator](INSTALLATION.md#asset-migration).
 
 ## Download & Install
 
@@ -33,11 +34,12 @@ ux0:data/RE1/
 │   └── ...
 ├── JPN/          (optional)
 ├── DC/           (optional)
+├── SATURN/       (optional)
 └── mods/         (optional, see below)
 ```
 
 `config.ini` and the `SAVE/` folder are created there on the first boot. Your PC saves
-(`savedat1.dat` to `savedat9.dat`) can go straight into `SAVE/`, they load as they are.
+(`savedat1.dat` and up, 16 slots) can go straight into `SAVE/`, they load as they are.
 
 ## Controls
 
@@ -58,6 +60,24 @@ ux0:data/RE1/
 
 Tapping the top right corner of the front screen also opens the port settings. Holding SELECT
 while the game boots opens the [mod manager](#mod-manager).
+
+## Options menu
+
+The title menu has an **OPTIONS** item, and Select opens a shorter version of it in game.
+
+* **INPUT:** change what each button does.
+* **GAME:** original, Director's Cut or Saturn mode, region, PS1 ending credits, skip any movie,
+  the Battle Game and western difficulty. Entries whose files aren't installed can't be picked.
+* **BONUS:** the outfit each character wears and the bonus weapons you've unlocked.
+
+Picture options stay in the port's own panel, below.
+
+### Saturn mode and the Battle Game
+
+With a `SATURN/` folder installed you can play the Saturn version's extra content, including the
+**Battle Game**, from EXTRA on the title screen. It unlocks after any ending, or with BATTLE GAME
+set to ON in OPTIONS > GAME. How the modes differ is explained in
+[docs/PC_README.md](docs/PC_README.md).
 
 ## Settings
 
@@ -105,7 +125,8 @@ settings panel.
 * **MODS:** every folder in `ux0:data/RE1/mods/`. X turns a mod on or off, Square and Triangle
   change the load order (the first one wins when two replace the same file). Each mod says what
   it's doing, and in red when it does nothing for the version you're playing.
-* **GAME:** USA or JPN, original or Director's Cut (when `JPN/` and `DC/` are there).
+* **GAME:** USA or JPN, and original, Director's Cut or Saturn (when `JPN/`, `DC/` and `SATURN/`
+  are there).
 * **VIDEO** and **GAMEPLAY:** the same options as the in-game panel, plus HD TEXTURES and HD
   TEXTURE SIZE.
 
@@ -161,6 +182,10 @@ Backgrounds and the masks over them are swapped in for 591 room cameras, scaled 
 A pack works as you copy it, but its WebP pictures are slow to decode on the Vita and a camera cut
 can show the original background for a moment. [Optimize](#optimize-for-vita) the mod once to fix
 that.
+
+The upstream project's own `HD/` folder format (see [docs/HD_TEXTURES.md](docs/HD_TEXTURES.md)) is
+read too, but those packs are made for a PC's memory and haven't been tried on a console. For
+backgrounds, stick with the `hires/` packs above.
 
 ### Movies
 
