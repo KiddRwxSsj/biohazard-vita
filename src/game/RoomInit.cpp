@@ -873,7 +873,11 @@ void LoadRoomRdt(void)
     // violation a missing RDT produced rather than a clean error. The original
     // never meets one; an overlay can (§0 of the DC port plan calls a
     // half-populated mode tree out as a hazard), so it is checked here.
-    if (LoadFile(FILE_PATH, g_RdtPointer, 1) == (size_t)-1) {
+    //
+    // The same goes for the 4-byte placeholders the retail tree ships for rooms
+    // that were cut (ROOM20C0 and others): too short to hold even the header.
+    const size_t rdtSize = LoadFile(FILE_PATH, g_RdtPointer, 1);
+    if (rdtSize == (size_t)-1 || rdtSize < sizeof(RDT)) {
         dbg_printf("[room] %s could not be loaded - keeping the previous room's"
                    " RDT rather than relocating through it\n", FILE_PATH);
         s_rdtLoadFailed = 1;

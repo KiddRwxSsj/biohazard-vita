@@ -231,7 +231,7 @@ static void*    s_itemModelDst;             // 0x004d6d34
 static void*    s_saveScratch;              // 0x004d6d38
 static void*    s_bgImageBuffer;            // 0x004d6d3c
 static SVECTOR  s_spinAngles;               // 0x004d6d58
-static int      s_effectPos[3];             // 0x004d6d40 - the bonus billboard origin
+static int      s_effectPos[4];             // 0x004d6d40 - the bonus billboard origin (a VECTOR: x, y, z, pad)
 
 // ============================================================================
 // ending_select_id (0x00411190)

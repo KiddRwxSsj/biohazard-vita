@@ -174,8 +174,11 @@ if(VITA)
 
     # x86 char is signed and the decomp leans on it in its byte tables and
     # file parsers; ARM defaults to unsigned.
+    # The save block's item array is declared [6] but Jill's 8 slots run on into
+    # the next field, so GCC must not derive loop bounds from it.
     target_compile_options(residentevil PRIVATE -w -fsigned-char
-        -fno-strict-aliasing -fno-strict-overflow)
+        -fno-strict-aliasing -fno-strict-overflow
+        -fno-aggressive-loop-optimizations)
 
     # FFmpeg: the vdpm package, or one built with tools/vita/build_ffmpeg.sh
     # (adds the H.264 decoder the mod manager needs to convert 4:4:4 movie
