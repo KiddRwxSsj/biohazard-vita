@@ -420,6 +420,11 @@ int create_texture_page(void* psxTexData, int flags)
     // no-op that leaves the existing page untouched.
     if (psxTexData == NULL) return 0;
 
+    // Port: the title, character select and ending pass their slot's descriptor,
+    // which this port never fills. CopyFrom then keeps the previous surface and
+    // the page came out as a lost copy of it, twice per screen.
+    if (((CMarniBits*)psxTexData)->m_pPixelData == NULL) return 0;
+
     // Diagnostic only: VTable_CreateTextureHandle runs on the scheduler task, so
     // its "[TEXPAGE] BAD CLUT" report has no way back to the call site. Stash
     // the source descriptor so the log names the page that went wrong.

@@ -994,8 +994,17 @@ void TexturePage_ClearAll(void) {
     // persists made FlushSpriteCommands fall back to pageW=256, which
     // under-sampled 64x64 global textures (statface/blue/staitem) and
     // rendered their sprites as a tiny 8x8 region stretched to size.
+    // Port: release the pages too. Dropping the handles alone lost the room mask
+    // page (64-256 KB) on every room change and menu close. Nothing draws from
+    // these pages, so they go right away, without destroy_texture_page's wait.
+    CMarniDirect3D* pD3D = (CMarniDirect3D*)g_pMarniDirect3D;
     for (int i = 0; i < 256; i++) {
-        g_TexturePageTable_DAT[i] = 0;
+        if (g_TexturePageTable_DAT[i] != 0) {
+            if (pD3D != NULL && pD3D->vtable != NULL && pD3D->vtable[8] != NULL) {
+                ((int(*)(void*, int))pD3D->vtable[8])(pD3D, (int)g_TexturePageTable_DAT[i]);
+            }
+            g_TexturePageTable_DAT[i] = 0;
+        }
     }
 }
 
