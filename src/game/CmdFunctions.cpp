@@ -888,6 +888,10 @@ int cmd_enemy_set(void)
 
     unsigned char enemySlot = g_ScdOpcodes[0x12] & 0xf;
     ENTITY = &g_EnemiesList[enemySlot];
+    // Port: whether this slot is in g_enemy_count already. ROOM6061's script can
+    // fill slot 0 twice; counting it twice sent every loop that walks the list
+    // for "count" active entities off the end of it.
+    const bool alreadyCounted = (ENTITY->status_flags & 1) != 0;
     g_EnemiesList[enemySlot].scaMatrixData.localMatrix.t[1] = (int)scd_read_s16(0xe);
     // Original target is entity +0x161, i.e. pad_160[1] - not pad_164[0] (+0x164).
     // Low nibble = enemy slot, high nibble = the byte at +0x15, bit 7 set below.
@@ -943,7 +947,7 @@ int cmd_enemy_set(void)
         // push teleported the zombie ~22000 units across the room.
         ENTITY->Sca_info = g_scaDataTable[0];
         ENTITY->pSca_hit_data = g_scaPoolPtr;
-        g_enemy_count++;
+        if (!alreadyCounted) g_enemy_count++;
         g_scaPoolPtr += (unsigned int)g_ScdOpcodes[5] * 6;
     }
 
