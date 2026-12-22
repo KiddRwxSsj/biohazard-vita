@@ -467,6 +467,17 @@ int ReadSaveFile(const char* path, void* buffer)
     fseek(fp, 0, SEEK_END);
     int fileSize = (int)ftell(fp);
     fseek(fp, 0, SEEK_SET);
+    // Port: a save cut short (power lost or card full while writing) used to
+    // load with stack garbage for the missing part and crash the room load.
+    // Without the whole 0x800 block it counts as an empty slot; past that, what
+    // is missing reads as zero. An oversized file is read up to what the
+    // callers' buffers hold.
+    if (fileSize < SAVE_BLOCK_SIZE) {
+        fclose(fp);
+        return -1;
+    }
+    if (fileSize > SAVE_FILE_SIZE + 8) fileSize = SAVE_FILE_SIZE + 8;
+    memset(buffer, 0, SAVE_FILE_SIZE + 8);
     size_t bytesRead = fread(buffer, 1, fileSize, fp);
     fclose(fp);
 
@@ -848,7 +859,7 @@ static void RestoreSaveBlock(const char* fileBuffer, int fileSize)
     memcpy(g_padRemapSubTable3, fileBuffer + OFFSET_PAD_REMAP,
            sizeof(g_padRemapSubTable3));
     g_controllerConfig = fileBuffer[OFFSET_CONTROLLER_CFG];
-    if (fileSize > SAVE_BLOCK_SIZE) {
+    if (fileSize >= 0x920) {    // port: only whole tables, a cut file has part of them
         memcpy(g_keyBindingData, fileBuffer + OFFSET_KEY_BINDINGS, 0x20);
         memcpy(g_JoyRemapTbl, fileBuffer + OFFSET_JOY_REMAP, 0x100);
         InitInputKeyBindings();
@@ -978,7 +989,7 @@ void LoadSaveGameState(int mode, int flags, int useInkRibbon, int sfxBank, int c
                 } else {
                     int scanSize = ReadSaveFile(g_saveFileName, saveBuffer);
 
-                    save_slots[slotIndex].hasData       = 1;
+                    save_slots[slotIndex].hasData       = (scanSize >= 0);
                     save_slots[slotIndex].characterId   = saveBuffer[OFFSET_CHARACTER_ID];
                     save_slots[slotIndex].savesCount    = saveBuffer[OFFSET_SAVES_COUNT];
                     save_slots[slotIndex].stageId       = saveBuffer[OFFSET_STAGE_ID];

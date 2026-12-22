@@ -83,7 +83,7 @@ static void DebugRestoreSaveBlock(const char* fileBuffer, int fileSize)
     memcpy(g_padRemapSubTable3, fileBuffer + DBG_OFFSET_PAD_REMAP,
            sizeof(g_padRemapSubTable3));
     g_controllerConfig = fileBuffer[DBG_OFFSET_CONTROLLER];
-    if (fileSize > DBG_SAVE_BLOCK_SIZE) {
+    if (fileSize >= 0x920) {    // only whole tables, see RestoreSaveBlock
         memcpy(g_keyBindingData, fileBuffer + DBG_OFFSET_KEY_BINDINGS, 0x20);
         memcpy(g_JoyRemapTbl, fileBuffer + DBG_OFFSET_JOY_REMAP, 0x100);
         InitInputKeyBindings();
