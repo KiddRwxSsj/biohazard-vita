@@ -150,7 +150,7 @@ if(VITA)
 
     set(VITA_APP_NAME  "Resident Evil")
     set(VITA_TITLEID   "RESI00001")
-    set(VITA_VERSION   "01.10")
+    set(VITA_VERSION   "01.11")
 
     list(APPEND RE1_SOURCES
         src/platform/vita/main.cpp
